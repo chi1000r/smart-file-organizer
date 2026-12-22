@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "smart-file-organizer"
-version = "0.2.0"
+version = "0.3.0"
 description = "ファイル名と内容を理解してAIで自動分類・整理する、プライバシー重視のデスクトップツール"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -18,6 +18,10 @@ dependencies = [
 dev = [
     "pytest>=8",
     "ruff>=0.6",
+]
+ai = [
+    "sentence-transformers>=3.0",
+    "pypdf>=4",
 ]
 
 [project.scripts]

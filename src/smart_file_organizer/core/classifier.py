@@ -1,13 +1,17 @@
-"""拡張子からファイルのカテゴリを判定する処理（分類器）。
+"""ファイルのカテゴリを判定する処理（分類器）。
 
-第2段階では「拡張子によるルール分類」だけを行う。
-第4段階で、ファイルの中身を読んで意味から分類する AI 分類をここに追加する。
+- 拡張子によるルール分類（第2段階）
+- 文書の中身をローカルAIで読んで、内容の分類（請求書・契約書など）に分ける分類（第4段階）
+
+AI の分類に自信がないときは無理に決めず「保留」にする。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+from smart_file_organizer.ai.content_classifier import ContentClassifier
+from smart_file_organizer.core.file_analyzer import extract_text
 from smart_file_organizer.core.scanner import FileInfo
 
 UNCATEGORIZED = "未分類"
@@ -113,11 +117,13 @@ class ClassificationResult:
         category: 分類したカテゴリ。判断できないときは「未分類」。
         confidence: 確信度（0.0〜1.0）。ルール分類は 1.0、判断できないものは 0.0。
         reason: そのカテゴリにした理由（画面に表示する日本語の説明）。
+        subcategory: AI が内容から判断した分類（例: "請求書・領収書"）。ないときは None。
     """
 
     category: str
     confidence: float
     reason: str
+    subcategory: str | None = None
 
 
 def classify_extension(extension: str) -> ClassificationResult:
@@ -141,6 +147,39 @@ def classify_extension(extension: str) -> ClassificationResult:
     return ClassificationResult(category=UNCATEGORIZED, confidence=0.0, reason=reason)
 
 
-def classify_file(file_info: FileInfo) -> ClassificationResult:
-    """ファイル情報1件を分類する。"""
-    return classify_extension(file_info.extension)
+def classify_file(
+    file_info: FileInfo,
+    *,
+    content_classifier: ContentClassifier | None = None,
+) -> ClassificationResult:
+    """ファイル情報1件を分類する。
+
+    content_classifier を渡すと、文書（拡張子が文書に該当するファイル）は
+    本文をローカルAIで読んで、内容の分類（subcategory）まで判定する。
+    本文を取り出せないときは、拡張子による分類のままにする。
+    """
+    base = classify_extension(file_info.extension)
+    if content_classifier is None or base.category != "文書":
+        return base
+
+    text = extract_text(file_info.path)
+    if not text:
+        return ClassificationResult(
+            category=base.category,
+            confidence=base.confidence,
+            reason=f"{base.reason}（本文を取り出せなかったため拡張子で分類しました）",
+        )
+
+    content = content_classifier.classify_text(text)
+    if content.category is None:
+        return ClassificationResult(
+            category=UNCATEGORIZED,
+            confidence=content.similarity,
+            reason=content.reason,
+        )
+    return ClassificationResult(
+        category="文書",
+        confidence=content.similarity,
+        reason=content.reason,
+        subcategory=content.category,
+    )

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from smart_file_organizer.ai.content_classifier import ContentClassifier
 from smart_file_organizer.core.classifier import (
     CATEGORY_ORDER,
     UNCATEGORIZED,
@@ -49,17 +50,25 @@ def build_plan(
     files: list[FileInfo],
     *,
     confidence_threshold: float = DEFAULT_CONFIDENCE_THRESHOLD,
+    content_classifier: ContentClassifier | None = None,
 ) -> list[PlanItem]:
     """ファイル一覧から整理の計画を作る。
 
     確信度がしきい値未満、またはカテゴリが「未分類」のファイルは
     destination_folder を None（保留）にする。無理に分類しないため。
+
+    content_classifier を渡すと、文書は本文をローカルAIで読んで
+    「文書/請求書・領収書」のように内容の分類まで使って移動先を決める。
     """
     plan: list[PlanItem] = []
     for info in files:
-        result = classify_file(info)
+        result = classify_file(info, content_classifier=content_classifier)
         confident = result.confidence >= confidence_threshold and result.category != UNCATEGORIZED
-        destination = result.category if confident else None
+        destination: str | None = None
+        if confident:
+            destination = result.category
+            if result.subcategory:
+                destination = f"{result.category}/{result.subcategory}"
         plan.append(PlanItem(file=info, classification=result, destination_folder=destination))
     return plan
 

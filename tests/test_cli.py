@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from smart_file_organizer.cli.commands import app, format_size
@@ -135,3 +136,72 @@ def test_history_without_entries(tmp_path: Path) -> None:
 
     assert result.exit_code == 0
     assert "まだ履歴はありません" in result.stdout
+
+
+def test_classify_fix_changes_destination(tmp_path: Path) -> None:
+    (tmp_path / "memo.xyz").write_text("unknown", encoding="utf-8")
+
+    result = runner.invoke(app, ["classify", str(tmp_path), "--fix"], input="1\n画像\n\n")
+
+    assert result.exit_code == 0
+    assert "分類結果の修正" in result.stdout
+    assert "の移動先を「画像」にしました" in result.stdout
+    assert "→ 移動先(予定): 画像/" in result.stdout
+
+
+def test_organize_fix_then_confirm_moves_to_fixed_folder(tmp_path: Path) -> None:
+    (tmp_path / "memo.xyz").write_text("unknown", encoding="utf-8")
+    db_path = tmp_path / "history.db"
+
+    result = runner.invoke(
+        app,
+        ["organize", str(tmp_path), "--fix", "--db", str(db_path)],
+        input="1\n画像\n\ny\n",
+    )
+
+    assert result.exit_code == 0
+    assert (tmp_path / "画像" / "memo.xyz").exists()
+
+
+def test_classify_with_ai_uses_content_category(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from smart_file_organizer.ai.content_classifier import (
+        ContentClassification,
+        ContentClassifier,
+    )
+
+    (tmp_path / "invoice.txt").write_text("請求書 合計金額 1000円", encoding="utf-8")
+
+    def fake_classify_text(self: ContentClassifier, text: str) -> ContentClassification:
+        return ContentClassification(
+            "請求書・領収書", 0.82, "本文が「請求書・領収書」に近い内容です（類似度 0.82）"
+        )
+
+    monkeypatch.setattr(ContentClassifier, "classify_text", fake_classify_text)
+
+    result = runner.invoke(app, ["classify", str(tmp_path), "--ai"])
+
+    assert result.exit_code == 0
+    assert "文書/請求書・領収書/" in result.stdout
+    assert "類似度 0.82" in result.stdout
+
+
+def test_classify_with_ai_shows_error_when_ai_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from smart_file_organizer.ai.model import AIUnavailableError
+
+    (tmp_path / "invoice.txt").write_text("請求書の文章です", encoding="utf-8")
+
+    def broken_load_model(model_name: str = "") -> None:
+        raise AIUnavailableError("ローカル AI の部品が入っていません")
+
+    monkeypatch.setattr("smart_file_organizer.ai.embedding.load_model", broken_load_model)
+
+    result = runner.invoke(app, ["classify", str(tmp_path), "--ai"])
+
+    assert result.exit_code == 1
+    assert "ローカル AI の部品が入っていません" in result.stdout or (
+        "ローカル AI の部品が入っていません" in (result.stderr or "")
+    )
