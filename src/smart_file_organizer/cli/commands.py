@@ -408,3 +408,14 @@ def history(
         typer.echo(f"{entry.moved_at} [{label}] {entry.source_path} → {destination}")
     typer.echo("")
     typer.echo(f"履歴の保存場所: {db_path}")
+
+
+@app.command()
+def gui() -> None:
+    """画面（GUI）で操作します。"""
+    try:
+        from smart_file_organizer.gui.window import run_app
+    except ImportError as exc:
+        typer.echo(f"エラー: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+    raise typer.Exit(code=run_app())
