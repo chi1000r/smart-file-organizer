@@ -1,0 +1,83 @@
+"""CLI（commands.py）のテスト。"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from typer.testing import CliRunner
+
+from smart_file_organizer.cli.commands import app, format_size
+
+runner = CliRunner()
+
+
+def test_classify_shows_plan_without_moving_files(sample_folder: Path) -> None:
+    before = sorted(p.relative_to(sample_folder).as_posix() for p in sample_folder.rglob("*"))
+
+    result = runner.invoke(app, ["classify", str(sample_folder)])
+
+    assert result.exit_code == 0
+    assert "ドライラン" in result.stdout
+    assert "ファイルはまだ移動されません" in result.stdout
+    assert "[文書] 1 件" in result.stdout
+    assert "[画像] 1 件" in result.stdout
+    assert "[未分類] 2 件" in result.stdout
+    assert "report.pdf" in result.stdout
+    assert "移動先(予定): 文書/" in result.stdout
+    assert "移動先(予定): 保留" in result.stdout
+    assert "合計: 6 件（移動予定: 4 件 / 保留: 2 件）" in result.stdout
+
+    after = sorted(p.relative_to(sample_folder).as_posix() for p in sample_folder.rglob("*"))
+    assert before == after
+    assert not (sample_folder / "文書").exists()
+
+
+def test_classify_no_recursive(sample_folder: Path) -> None:
+    result = runner.invoke(app, ["classify", str(sample_folder), "--no-recursive"])
+
+    assert result.exit_code == 0
+    assert "見つかったファイル: 5 件" in result.stdout
+    assert "script.py" not in result.stdout
+
+
+def test_classify_json_output(sample_folder: Path) -> None:
+    result = runner.invoke(app, ["classify", str(sample_folder), "--json"])
+
+    assert result.exit_code == 0
+    data = json.loads(result.stdout)
+    assert data["dry_run"] is True
+    assert data["total"] == 6
+    items = {item["name"]: item for item in data["items"]}
+    assert items["report.pdf"]["category"] == "文書"
+    assert items["report.pdf"]["destination"] == "文書/"
+    assert items["notes.xyz"]["destination"] is None
+    assert items["notes.xyz"]["will_move"] is False
+    assert data["summary"]["未分類"] == 2
+
+
+def test_classify_missing_folder_shows_error(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["classify", str(tmp_path / "no_such_folder")])
+
+    assert result.exit_code == 1
+    assert "エラー" in result.stdout or "エラー" in (result.stderr or "")
+
+
+def test_classify_empty_folder(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["classify", str(tmp_path)])
+
+    assert result.exit_code == 0
+    assert "ファイルが見つかりませんでした" in result.stdout
+
+
+def test_version_option() -> None:
+    result = runner.invoke(app, ["--version"])
+    assert result.exit_code == 0
+    assert "smart-file-organizer" in result.stdout
+
+
+def test_format_size() -> None:
+    assert format_size(0) == "0 B"
+    assert format_size(1023) == "1023 B"
+    assert format_size(1024) == "1.0 KB"
+    assert format_size(1024 * 1024) == "1.0 MB"
