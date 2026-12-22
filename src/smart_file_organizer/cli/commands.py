@@ -1,6 +1,8 @@
 """コマンドライン（Typer）のコマンドと画面表示の定義。
 
-今の段階では「ドライラン」だけを提供する。ファイルの移動は行わない。
+- classify: 分類だけを表示するドライラン
+- organize: 確認のあと、実際にファイルを移動して履歴を残す
+- history: これまでの移動の履歴を表示する
 """
 
 from __future__ import annotations
@@ -13,11 +15,23 @@ import typer
 
 from smart_file_organizer import __version__
 from smart_file_organizer.core.classifier import CATEGORY_ORDER, UNCATEGORIZED
-from smart_file_organizer.core.organizer import PlanItem, build_plan, summarize_plan
+from smart_file_organizer.core.organizer import (
+    MoveResult,
+    PlanItem,
+    build_plan,
+    move_planned_files,
+    summarize_plan,
+    summarize_results,
+)
 from smart_file_organizer.core.scanner import scan_files
+from smart_file_organizer.database.db import (
+    MOVE_STATUS_LABELS,
+    default_db_path,
+    recent_history,
+)
 
 app = typer.Typer(
-    help="フォルダ内のファイルを分類し、整理の計画を表示します（ドライラン）。",
+    help="フォルダ内のファイルを分類し、確認のあとで整理・移動します。",
     no_args_is_help=True,
     add_completion=False,
 )
@@ -170,3 +184,107 @@ def plan_to_dict(folder: Path, recursive: bool, plan: list[PlanItem]) -> dict[st
         ],
         "summary": summarize_plan(plan),
     }
+
+
+@app.command()
+def organize(
+    folder: Annotated[Path, typer.Argument(help="整理したいフォルダのパス")],
+    recursive: Annotated[
+        bool,
+        typer.Option(
+            "--recursive/--no-recursive",
+            help="サブフォルダの中も探すかどうか（既定は探す）",
+        ),
+    ] = True,
+    yes: Annotated[
+        bool,
+        typer.Option("--yes", "-y", help="確認の質問を省いて、そのまま移動する"),
+    ] = False,
+    db: Annotated[
+        Path | None,
+        typer.Option(
+            "--db",
+            help=(
+                "履歴データベースの保存場所"
+                "（省略時はホームフォルダの .smart-file-organizer/history.db）"
+            ),
+        ),
+    ] = None,
+) -> None:
+    """分類結果にしたがって、確認のあとファイルを移動し、履歴を保存します。"""
+    try:
+        files = scan_files(folder, recursive=recursive)
+    except (FileNotFoundError, NotADirectoryError, PermissionError) as exc:
+        typer.echo(f"エラー: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    plan = build_plan(files)
+    typer.echo(format_plan(folder, recursive, plan))
+
+    movable = [item for item in plan if item.will_move]
+    if not movable:
+        typer.echo("移動するファイルはありません。ファイルは何も変更していません。")
+        return
+
+    if not yes:
+        typer.echo("")
+        confirmed = typer.confirm(
+            f"{len(movable)} 件のファイルを、上の計画のとおり移動します。よろしいですか？"
+        )
+        if not confirmed:
+            typer.echo("移動をキャンセルしました。ファイルは何も変更していません。")
+            return
+
+    db_path = db if db is not None else default_db_path()
+    results = move_planned_files(plan, folder, db_path)
+    typer.echo("")
+    typer.echo(format_results(results, db_path))
+
+
+def format_results(results: list[MoveResult], db_path: Path) -> str:
+    """移動の実行結果を、画面に表示する文字列に整える。"""
+    counts = summarize_results(results)
+    lines = [
+        "=== 整理の実行結果 ===",
+        f"移動できたファイル: {counts['moved']} 件",
+        f"スキップしたファイル: {counts['skipped']} 件",
+        f"失敗したファイル: {counts['failed']} 件",
+        "",
+    ]
+    for result in results:
+        label = MOVE_STATUS_LABELS.get(result.status, result.status)
+        name = result.source_path.name
+        if result.status == "moved" and result.destination_path is not None:
+            destination = result.destination_path
+            lines.append(
+                f"  [{label}] {name} → {destination.parent.name}/{destination.name} — {result.note}"
+            )
+        else:
+            lines.append(f"  [{label}] {name} — {result.note}")
+    lines.append("")
+    lines.append(f"履歴を保存しました: {db_path}")
+    return "\n".join(lines)
+
+
+@app.command()
+def history(
+    limit: Annotated[int, typer.Option("--limit", help="表示する件数（新しい順）")] = 20,
+    db: Annotated[
+        Path | None,
+        typer.Option("--db", help="履歴データベースの保存場所（省略時はホームフォルダ）"),
+    ] = None,
+) -> None:
+    """これまでに実行した整理（移動）の履歴を表示します。"""
+    db_path = db if db is not None else default_db_path()
+    entries = recent_history(db_path, limit=limit)
+    if not entries:
+        typer.echo(f"まだ履歴はありません（保存場所: {db_path}）。")
+        return
+
+    typer.echo(f"=== 整理履歴（新しい順・最大 {limit} 件） ===")
+    for entry in entries:
+        label = MOVE_STATUS_LABELS.get(entry.status, entry.status)
+        destination = entry.destination_path if entry.destination_path else "-"
+        typer.echo(f"{entry.moved_at} [{label}] {entry.source_path} → {destination}")
+    typer.echo("")
+    typer.echo(f"履歴の保存場所: {db_path}")
