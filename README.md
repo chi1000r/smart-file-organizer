@@ -50,7 +50,7 @@ py -3.12 --version
 このプロジェクトのフォルダ（`smart-file-organizer`）を、たとえば `C:\Users\<ユーザー名>\Documents\smart-file-organizer` に置きます。
 
 - 配布された zip ファイルを受け取った場合は、右クリック →「すべて展開」で展開し、中身の `smart-file-organizer` フォルダを上の場所へ移動してください。
-- 今後 GitHub で公開したあとは、`git clone` で同じことができます（第6段階で対応）。
+- GitHub のページ（https://github.com/chi1000r/smart-file-organizer ）からも取得できます。「Code」→「Download ZIP」で zip をダウンロードするか、Git が入っていれば `git clone https://github.com/chi1000r/smart-file-organizer.git` で同じものが手に入ります。
 
 `<ユーザー名>` は自分の PC のユーザー名に読み替えてください。PowerShell では `$HOME` が `C:\Users\<ユーザー名>` の代わりになります。
 
