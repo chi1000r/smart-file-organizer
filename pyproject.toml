@@ -14,6 +14,10 @@ dependencies = [
     "typer>=0.12",
 ]
 
+[project.urls]
+Repository = "https://github.com/chi1000r/smart-file-organizer"
+Issues = "https://github.com/chi1000r/smart-file-organizer/issues"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=8",
